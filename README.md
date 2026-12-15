@@ -1,0 +1,91 @@
+# Paperdesk 論文小工具
+
+Paperdesk 是以繁體中文介面閱讀 PDF、整理研究筆記與詢問 AI 的網頁工具。FastAPI 同時提供前端與 API，個人書庫、PDF、筆記與註記保存於伺服器的 SQLite 與檔案儲存空間。
+
+## 功能
+
+- 帳號註冊、電子郵件驗證、設定密碼、登入與登出。
+- 上傳 PDF（每份最多 30 MB）、搜尋書庫、收藏與閱讀進度保存。
+- PDF 分頁與縮放、選取文字、重點標記、註解、手寫、圖形與尺規工具。
+- 富文字筆記、自動儲存與 Markdown 匯出。
+- 使用自己的 OpenAI、Google Gemini 或 Anthropic API 金鑰，載入模型清單並針對選取段落提問。
+
+AI 金鑰經加密保存；問答只送出引用文字與問題，不會自動傳送整份 PDF。連線測試與問答可能產生 API 費用，依供應商帳號計費。Notion 尚未串接。
+
+## 本機啟動
+
+建議使用 Python 3.12，於專案根目錄執行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8092
+```
+
+若已有 `.env`，請直接編輯，避免覆蓋設定。macOS/Linux 啟用虛擬環境使用 `source .venv/bin/activate`，複製設定使用 `cp .env.example .env`。
+
+開啟 <http://127.0.0.1:8092/frontend/>。API 文件位於 <http://127.0.0.1:8092/docs>，健康檢查位於 `/api/health`。安裝依賴後，Windows 也可用 `./scripts/start.ps1` 啟動。
+
+### 註冊與環境變數
+
+註冊需要能寄送驗證信的 SMTP 服務。填好 `.env` 後重新啟動；使用者先提供名稱與電子郵件，開啟驗證連結後才設定密碼並登入。Resend 設定請見 [驗證信說明](docs/email-setup.md)。
+
+| 變數 | 用途 |
+| --- | --- |
+| `SMTP_HOST`、`SMTP_PORT` | SMTP 主機與 STARTTLS 連接埠，預設 587。 |
+| `SMTP_FROM` | 寄件地址，須符合寄件服務的網域驗證規定。 |
+| `SMTP_USERNAME`、`SMTP_PASSWORD` | SMTP 帳號與密碼／API 金鑰。 |
+| `PUBLIC_BASE_URL` | 驗證信使用的網站網址，本機為 `http://127.0.0.1:8092`。 |
+| `COOKIE_SECURE` | 本機 HTTP 設 `false`，正式 HTTPS 設 `true`。 |
+| `PAPERDESK_STORAGE` | 本機預設為專案內 `storage/`；Compose 固定使用 `/data`。 |
+| `AI_ENCRYPTION_KEY` | 選填 Fernet 金鑰；未設定會在儲存目錄產生 `.ai-encryption-key`。 |
+| `PAPERDESK_DOMAIN` | Caddy 部署的公開網域，不含協定或路徑。 |
+
+`.env` 會在啟動時載入，已存在的環境變數優先。不要將真實金鑰或個人資料提交至 Git。
+
+## Docker 與 HTTPS 部署
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d --build
+```
+
+設定 SMTP 後即可使用完整註冊流程。本機容器服務同樣位於 <http://127.0.0.1:8092/frontend/>。
+
+- [Docker 文件](docs/docker.md)：映像建置、資料持久化、既有資料匯入、更新與備份。
+- [Caddy 文件](docs/caddy.md)：網域、公開 HTTPS、反向代理與故障排查。
+
+## 資料與安全
+
+本機資料放在 `storage/`，Docker 資料放在 `paperdesk_data` volume；不會因重新建立容器而自動刪除。備份須包含 SQLite、PDF 與 AI 加密金鑰；若透過環境變數提供金鑰，也須另外保存。金鑰遺失會使既有 AI 設定無法解密。
+
+後端檢查論文擁有者，密碼使用 scrypt 雜湊，登入使用 HttpOnly、SameSite=Strict Cookie。正式部署應啟用 HTTPS、限制資料存取並定期備份。尚未實作密碼重設與登入速率限制。上傳只檢查 PDF 檔頭與大小；掃描文件未提供 OCR，可能無法選取文字。
+
+## 測試
+
+目前使用 Python 內建的 `unittest`，未加入 pytest 依賴：
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s app/tests -v
+```
+
+測試涵蓋註冊與驗證、工作階段、帳號資料隔離、PDF 與筆記儲存，以及 AI 金鑰加密與設定隔離。測試使用暫存資料庫並模擬寄信及 AI 回應，不會實際寄信或呼叫付費模型；不包含瀏覽器介面與真實 HTTPS 部署驗證。
+
+## 專案結構
+
+```text
+app/                 FastAPI 路由、資料庫、模型、服務與測試
+frontend/            網頁介面、PDF 閱讀器與本地第三方套件
+scripts/             本機啟動腳本
+docs/                後端、AI、郵件與部署說明
+Dockerfile           Python 應用映像
+compose.yaml         本機容器與持久化資料
+compose.caddy.yaml   HTTPS 代理服務
+Caddyfile            Caddy 網站設定
+.env.example         不含機密的環境設定範本
+```
+
+進一步閱讀：[後端說明](docs/backend.md)、[AI 串接](docs/ai.md)。第三方前端套件的授權檔保留於各自的 `frontend/vendor/` 目錄。

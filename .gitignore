@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+storage/
+backups/
+__pycache__/
+*.pyc
+*.log
+tarot-test-temp/
+.venv/
+.packages/
+.pytest_cache/
+.github/modernize/
