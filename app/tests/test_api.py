@@ -1,14 +1,10 @@
-import os
-import tempfile
-import unittest
+from app.tests.support import PostgresTestCase
 from unittest.mock import patch
 
-temporary=tempfile.TemporaryDirectory()
-os.environ['PAPERDESK_STORAGE']=temporary.name
 from fastapi.testclient import TestClient
 from app.main import app
 
-class AccountIsolation(unittest.TestCase):
+class AccountIsolation(PostgresTestCase):
     def test_workflow(self):
         with patch('app.routers.auth.configuration'), patch('app.routers.auth.send_verification') as mail, TestClient(app) as first, TestClient(app) as second:
             self.assertEqual(first.get('/api/papers').status_code,401)
@@ -40,6 +36,8 @@ class AccountIsolation(unittest.TestCase):
             formatted={'notes':'格式筆記','notes_html':'<p><strong style="color: rgb(0, 0, 255);">格式筆記</strong></p>'}
             self.assertEqual(first.put(f'/api/papers/{paper_id}',json=formatted).status_code,200)
             self.assertEqual(first.get('/api/papers').json()[0]['notes_html'],formatted['notes_html'])
+            self.assertEqual(first.put(f'/api/papers/{paper_id}',json={'lastOpened':1797300000123,'star':True}).status_code,200)
+            self.assertEqual(first.get('/api/papers').json()[0]['lastOpened'],1797300000123)
             first.put(f'/api/papers/{paper_id}',json={'notes':'我的筆記','annotations':[{'id':'stroke-1','type':'ink','page':2,'points':[{'x':0.1,'y':0.2,'pressure':0.7}]}]})
             self.assertEqual(first.post('/api/auth/logout').status_code,200)
             self.assertEqual(first.get('/api/papers').status_code,401)
@@ -50,4 +48,5 @@ class AccountIsolation(unittest.TestCase):
             self.assertEqual(first.post('/api/auth/logout',headers={'Origin':'https://other.example'}).status_code,403)
 
 if __name__=='__main__':
+    import unittest
     unittest.main()

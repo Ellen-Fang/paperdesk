@@ -5,13 +5,17 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from app.config import ROOT
-from app.db.session import initialize
+from app.db.session import initialize, connect, close_pool
+from starlette.concurrency import run_in_threadpool
 from app.routers import auth,papers,ai
 
 @asynccontextmanager
 async def lifespan(app):
-    initialize()
-    yield
+    await run_in_threadpool(initialize)
+    try:
+        yield
+    finally:
+        await run_in_threadpool(close_pool)
 
 app=FastAPI(title='Paperdesk API',lifespan=lifespan)
 
@@ -40,6 +44,8 @@ app.include_router(ai.router)
 
 @app.get('/api/health')
 def health():
+    with connect() as db:
+        db.execute('SELECT 1')
     return {'status':'ok'}
 
 @app.get('/')

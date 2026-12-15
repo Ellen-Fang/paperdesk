@@ -1,68 +1,94 @@
 # Docker 部署
 
-專案根目錄的 `Dockerfile` 將 FastAPI 與 `frontend/` 包成同一個映像；不需要 Node.js。以下指令都在專案根目錄執行，需先安裝 Docker Engine 或 Docker Desktop（Linux containers），以及 Docker Compose v2。
+`Dockerfile` 將 FastAPI 與前端包成同一映像，不需要 Node.js。`compose.yaml` 另外啟動 PostgreSQL 17；需 Docker Engine／Docker Desktop（Linux containers）及 Compose v2。以下指令都在專案根目錄執行。
 
-## 本機啟動
-
-PowerShell：
+## 第一次啟動
 
 ```powershell
 Copy-Item .env.example .env
+```
+
+已有 `.env` 時直接編輯。Linux/macOS 複製檔案可用 `cp .env.example .env`。
+
+將 `POSTGRES_PASSWORD` 換成隨機十六進位密碼，例如用 `python -c "import secrets; print(secrets.token_hex(32))"` 產生，再把 `.env` 內 `DATABASE_URL` 的密碼改成相同值。Compose 會使用內部 `db` 位址覆寫 app 的 `DATABASE_URL`；`.env` 的 localhost 位址供直接執行 Python 時使用。範本密碼只供佔位，不應直接用於正式環境。另填入 SMTP 設定，見 [驗證信設定](email-setup.md)。
+
+```powershell
 docker compose up -d --build
 docker compose ps
 curl.exe -f http://127.0.0.1:8092/api/health
 ```
 
-Linux/macOS 複製檔案可用 `cp .env.example .env`。若已有 `.env`，直接編輯，避免覆蓋既有金鑰。
+開啟 <http://127.0.0.1:8092/frontend/>；API 文件在 `/docs`。本機 HTTP 使用 `COOKIE_SECURE=false`。健康檢查同時確認資料庫可連線。
 
-開啟 <http://127.0.0.1:8092/frontend/>；API 文件在 `/docs`。本機 HTTP 使用 `COOKIE_SECURE=false`。註冊需要有效的 SMTP 設定，請參考 [驗證信設定](email-setup.md)。`.env.example` 的空密碼只是佔位值。
-
-Compose 的 `env_file` 將 `.env` 注入容器；單靠 Compose 自動讀取 `.env` 供變數替換，並不代表所有值都會進入容器。`PAPERDESK_STORAGE` 在 Compose 中固定為 `/data`。
+若有舊版 SQLite 資料，請先依 [資料庫搬移](database.md) 匯入，再啟動 app。
 
 ## 資料與金鑰
 
-`paperdesk_data` named volume 保存 SQLite、PDF 與自動產生的 `.ai-encryption-key`，不會自動匯入主機既有的 `storage/`。容器以 UID 10001 執行。若改用主機目錄掛載，須先讓此使用者可讀寫目錄。
+| Volume | 內容 |
+| --- | --- |
+| `paperdesk_data` | PDF 與自動產生的 `.ai-encryption-key`。 |
+| `postgres_data` | PostgreSQL 資料目錄：帳號、論文資訊、筆記、註記與加密後的 AI 設定。 |
 
-如需沿用既有 `storage/`，先停止原本的後端，啟動一次 Compose 建立 volume，然後執行：
+主機既有 `storage/` 不會自動匯入。app 以 UID 10001 執行；改用主機目錄掛載時需提供讀寫權限。PostgreSQL 預設不發布主機連接埠。直接用 Python 開發時，可透過 `docker compose -f compose.yaml -f compose.dev.yaml up -d db`，僅將資料庫發布到 `127.0.0.1:5433`。
 
-```powershell
-docker compose stop app
-docker compose cp ./storage/. app:/data/
-docker compose run --rm --no-deps --user 0 app chown -R 10001:10001 /data
-docker compose start app
-```
+`AI_ENCRYPTION_KEY` 若有設定，必須在更新與還原時維持相同值；未設定則保存 volume 裡的金鑰檔。遺失金鑰會使既有 AI 設定無法解密。
 
-只在全新的目標 volume 匯入，避免混合兩套資料。若原服務設定了 `AI_ENCRYPTION_KEY`，新環境必須使用相同值；若原服務使用金鑰檔，須連同隱藏檔一起複製。遺失金鑰將無法解密既有 AI 設定。
+`.dockerignore` 排除 `.env`、本機資料與測試；`.gitignore` 排除機密、備份與執行資料。
 
-`.dockerignore` 只允許程式、前端與依賴清單進入建置內容；`.env`、本機資料與紀錄不會被包入映像。`.gitignore` 排除機密與執行資料；既有已追蹤檔案仍需另行處理。
-
-## 日常操作
+## 更新與停止
 
 ```powershell
-docker compose logs --tail 100 -f app
+docker compose logs --tail 100 -f app db
 docker compose up -d --build
 docker compose down
 ```
 
-修改 `.env` 後執行 `docker compose up -d --force-recreate app` 重新建立容器。`down` 保留 named volumes；`down -v` 會刪除資料，勿用於一般更新。
+啟動 app 時會自動套用版本化 SQL migrations，失敗時 app 不會開始服務。更新前先備份；升級後不能任意切回較舊的程式版本。修改 `.env` 後執行 `docker compose up -d --force-recreate app`。
 
-## 備份與還原
+`down` 保留 volumes；`down -v` 會刪除資料，勿用於一般更新。`POSTGRES_PASSWORD` 僅在空 volume 第一次初始化時建立資料庫密碼；之後只改 `.env` 不會修改資料庫內的密碼，變更時需同步使用 PostgreSQL 的角色管理程序。
 
-為了同時保存一致的資料庫、PDF 與金鑰，停止寫入後再複製完整 `/data`。PowerShell 範例：
+## 備份
+
+停止 app 寫入，同時備份資料庫及檔案。每次使用新的備份資料夾，PowerShell 範例：
 
 ```powershell
-New-Item -ItemType Directory -Force backups
+New-Item -ItemType Directory backups/2026-12-15
 docker compose stop app
-docker compose cp app:/data ./backups/data
+docker compose exec db pg_dump -U paperdesk -d paperdesk -Fc -f /tmp/paperdesk.dump
+docker compose cp db:/tmp/paperdesk.dump ./backups/2026-12-15/paperdesk.dump
+docker compose cp app:/data ./backups/2026-12-15/data
 docker compose start app
 ```
 
-每次備份使用新的目的路徑，避免覆蓋或形成巢狀目錄。另將 `.env` 存放於受保護的備份位置；若設定 `AI_ENCRYPTION_KEY`，它也必須保存。備份包含個人文件與金鑰，應限制存取。
+確認前述步驟成功後才視為完成備份；失敗時檢查錯誤並恢復 app。另將 `.env` 存放於受保護的位置。備份包含個人文件及金鑰，應限制存取。不要在 PostgreSQL 運作時直接複製其資料目錄當作一般檔案備份。
 
-還原到全新 volume：先 `docker compose create app`，再 `docker compose cp ./backups/data/. app:/data/`，執行前述 `chown` 指令後 `docker compose up -d app`。先在獨立環境確認能登入、讀取 PDF 與載入 AI 設定，再替換正式資料。
+## 還原
 
-## HTTPS 與限制
+先在獨立環境、全新的 volumes 測試還原。使用與備份相容的 PostgreSQL 主版本及程式版本，不要將兩套資料混合：
 
-對外提供 HTTPS 請接續 [Caddy 部署](caddy.md)。目前只有單一 app 與 SQLite，不提供多主機共用資料或自動備份。帳號尚缺登入速率限制與密碼重設；正式開放註冊前需規劃防濫用措施。
+```powershell
+docker compose up -d db
+docker compose cp ./backups/2026-12-15/paperdesk.dump db:/tmp/paperdesk.dump
+docker compose exec db pg_restore -U paperdesk -d paperdesk --no-owner --no-privileges --exit-on-error --single-transaction /tmp/paperdesk.dump
+docker compose create app
+docker compose cp ./backups/2026-12-15/data/. app:/data/
+docker compose run --rm --no-deps --user 0 app chown -R 10001:10001 /data
+docker compose up -d app
+```
 
-參考：[Compose 環境變數](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)、[Compose 容器設定](https://docs.docker.com/reference/compose-file/services/)。
+先確認能登入、讀取 PDF 與使用原 AI 設定，再切換正式服務。若備份使用環境變數提供加密金鑰，須恢復原值。
+
+## 測試與 HTTPS
+
+獨立 PostgreSQL 整合測試：
+
+```powershell
+docker compose -f compose.test.yaml up --build --abort-on-container-exit --exit-code-from tests
+docker compose -f compose.test.yaml down
+```
+
+測試資料庫使用 tmpfs，沒有發布連接埠、不讀正式 `.env`，移除容器後不保留測試資料。
+
+對外提供 HTTPS 請接續 [Caddy 部署](caddy.md)。PDF 仍在單一主機 volume；若要多主機部署，還需要共享物件儲存。資料庫連線池不能取代書庫分頁、容量限制與備份規劃。
+
+參考：[Compose 環境變數](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)、[PostgreSQL 官方映像](https://hub.docker.com/_/postgres)。

@@ -1,5 +1,5 @@
 import secrets
-import sqlite3
+from psycopg.errors import UniqueViolation
 import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from app.config import SECURE_COOKIE
@@ -14,8 +14,8 @@ router = APIRouter(prefix='/api/auth')
 def session(response, user):
     token = secrets.token_urlsafe(32)
     with connect() as db:
-        db.execute('DELETE FROM sessions WHERE expires<?', (int(time.time()),))
-        db.execute('INSERT INTO sessions VALUES (?,?,?)', (digest(token), user['id'], int(time.time())+604800))
+        db.execute('DELETE FROM sessions WHERE expires<%s', (int(time.time()),))
+        db.execute('INSERT INTO sessions VALUES (%s,%s,%s)', (digest(token), user['id'], int(time.time())+604800))
     response.set_cookie('session', token, httponly=True, secure=SECURE_COOKIE, samesite='strict', max_age=604800, path='/')
     return {k: user[k] for k in ('id','email','name')}
 
@@ -25,10 +25,10 @@ def register(data: Registration, response: Response):
     user = dict(id=secrets.token_hex(16), email=data.email, name=data.name)
     try:
         with connect() as db:
-            db.execute('INSERT INTO users (id,email,name,password) VALUES (?,?,?,?)', (user['id'],data.email,data.name,hash_password(secrets.token_urlsafe(48))))
-    except sqlite3.IntegrityError:
+            db.execute('INSERT INTO users (id,email,name,password) VALUES (%s,%s,%s,%s)', (user['id'],data.email,data.name,hash_password(secrets.token_urlsafe(48))))
+    except UniqueViolation:
         with connect() as db:
-            existing=db.execute('SELECT * FROM users WHERE email=?',(data.email,)).fetchone()
+            existing=db.execute('SELECT * FROM users WHERE email=%s',(data.email,)).fetchone()
         if existing['verified']:
             raise HTTPException(409,'此電子郵件已註冊，請登入')
         user=dict(existing)
@@ -38,7 +38,7 @@ def register(data: Registration, response: Response):
 @router.post('/login')
 def login(data: Credentials,response: Response):
     with connect() as db:
-        user=db.execute('SELECT * FROM users WHERE email=?',(data.email,)).fetchone()
+        user=db.execute('SELECT * FROM users WHERE email=%s',(data.email,)).fetchone()
     stored=user['password'] if user else hash_password('dummy-password')
     valid=verify(data.password,stored)
     if not user or not valid:
@@ -52,16 +52,19 @@ def issue_verification(user):
     now=int(time.time())
     token=secrets.token_urlsafe(32)
     with connect() as db:
-        previous=db.execute('SELECT sent_at FROM email_verifications WHERE user_id=?',(user['id'],)).fetchone()
+        db.execute('SELECT id FROM users WHERE id=%s FOR UPDATE', (user['id'],))
+        previous=db.execute('SELECT sent_at FROM email_verifications WHERE user_id=%s',(user['id'],)).fetchone()
         if previous and previous['sent_at']>now-60:
             raise HTTPException(429,'請等候 60 秒再重新寄送')
-        db.execute('INSERT OR REPLACE INTO email_verifications VALUES (?,?,?,?)',(digest(token),user['id'],now+1800,now))
+        db.execute('''INSERT INTO email_verifications (token,user_id,expires,sent_at) VALUES (%s,%s,%s,%s)
+            ON CONFLICT (user_id) DO UPDATE SET token=EXCLUDED.token,expires=EXCLUDED.expires,sent_at=EXCLUDED.sent_at''',
+            (digest(token),user['id'],now+1800,now))
     send_verification(user['email'],token)
 
 @router.post('/resend-verification')
 def resend(data:EmailOnly):
     with connect() as db:
-        user=db.execute('SELECT * FROM users WHERE email=?',(data.email,)).fetchone()
+        user=db.execute('SELECT * FROM users WHERE email=%s',(data.email,)).fetchone()
     if not user:
         return {'message':'若此信箱有待完成的註冊，將寄送驗證信。'}
     if user['verified']:
@@ -75,13 +78,14 @@ class Verification(BaseModel):
 @router.post('/verify-email')
 def verify_email(data:Verification):
     with connect() as db:
-        db.execute('BEGIN IMMEDIATE')
-        row=db.execute('SELECT user_id FROM email_verifications WHERE token=? AND expires>?',(digest(data.token),int(time.time()))).fetchone()
+        row=db.execute('DELETE FROM email_verifications WHERE token=%s AND expires>%s RETURNING user_id',
+                       (digest(data.token),int(time.time()))).fetchone()
         if not row:
             raise HTTPException(400,'驗證連結已失效或已使用，請重新寄送驗證信')
         setup=secrets.token_urlsafe(32)
-        db.execute('INSERT OR REPLACE INTO password_setups VALUES (?,?,?)',(digest(setup),row['user_id'],int(time.time())+1800))
-        db.execute('DELETE FROM email_verifications WHERE user_id=?',(row['user_id'],))
+        db.execute('''INSERT INTO password_setups (token,user_id,expires) VALUES (%s,%s,%s)
+            ON CONFLICT (user_id) DO UPDATE SET token=EXCLUDED.token,expires=EXCLUDED.expires''',
+            (digest(setup),row['user_id'],int(time.time())+1800))
     return {'message':'信箱驗證完成，請設定密碼。','setup_token':setup}
 
 class PasswordSetup(Verification):
@@ -94,14 +98,13 @@ def complete_registration(data:PasswordSetup):
         raise HTTPException(400,'兩次輸入的密碼不一致')
     password=hash_password(data.password)
     with connect() as db:
-        db.execute('BEGIN IMMEDIATE')
-        row=db.execute('SELECT user_id FROM password_setups WHERE token=? AND expires>?',(digest(data.token),int(time.time()))).fetchone()
+        row=db.execute('DELETE FROM password_setups WHERE token=%s AND expires>%s RETURNING user_id',
+                       (digest(data.token),int(time.time()))).fetchone()
         if not row:
             raise HTTPException(400,'密碼設定已失效，請重新驗證信箱')
-        db.execute('UPDATE users SET password=?,verified=1 WHERE id=?',(password,row['user_id']))
-        db.execute('DELETE FROM password_setups WHERE user_id=?',(row['user_id'],))
-        db.execute('DELETE FROM email_verifications WHERE user_id=?',(row['user_id'],))
-        db.execute('DELETE FROM sessions WHERE user_id=?',(row['user_id'],))
+        db.execute('UPDATE users SET password=%s,verified=1 WHERE id=%s',(password,row['user_id']))
+        db.execute('DELETE FROM email_verifications WHERE user_id=%s',(row['user_id'],))
+        db.execute('DELETE FROM sessions WHERE user_id=%s',(row['user_id'],))
     return {'message':'註冊成功，請使用新密碼登入。'}
 
 @router.get('/me')
@@ -111,6 +114,6 @@ def me(user=Depends(current_user)):
 @router.post('/logout')
 def logout(request:Request,response:Response):
     with connect() as db:
-        db.execute('DELETE FROM sessions WHERE token=?',(digest(request.cookies.get('session','')),))
+        db.execute('DELETE FROM sessions WHERE token=%s',(digest(request.cookies.get('session','')),))
     response.delete_cookie('session',path='/')
     return {'ok':True}

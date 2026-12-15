@@ -3,3 +3,5 @@ uvicorn[standard]==0.54.0
 python-dotenv==1.2.4
 httpx==0.29.0
 cryptography==51.0.1
+psycopg[binary,pool]==3.3.10
+psycopg-pool==3.3.4

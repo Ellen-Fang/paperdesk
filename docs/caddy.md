@@ -1,6 +1,6 @@
 # Caddy HTTPS 與反向代理
 
-先完成 [Docker 部署](docker.md)。`compose.caddy.yaml` 在同一個 Compose 網路加入 Caddy，將公開 HTTPS 流量轉送至 `app:8092`；前端與 API 共用網域。
+先完成 [Docker 部署](docker.md)。`compose.caddy.yaml` 在同一個 Compose 網路加入 Caddy，將公開 HTTPS 流量轉送至 `app:8092`；前端與 API 共用網域。PostgreSQL 僅供內部 app 連線，不經過 Caddy，也不發布公開連接埠。
 
 ## 網域與連接埠
 

@@ -1,21 +1,17 @@
-import unittest
-import os
-import tempfile
-temporary=tempfile.TemporaryDirectory()
-os.environ.setdefault('PAPERDESK_STORAGE',temporary.name)
+from app.tests.support import PostgresTestCase
 from unittest.mock import AsyncMock,patch
 from fastapi.testclient import TestClient
 from app.main import app
 from app.services.security import current_user,hash_password
 from app.db.session import connect
 
-class AISettings(unittest.TestCase):
+class AISettings(PostgresTestCase):
     def test_encrypted_settings_and_isolation(self):
         with TestClient(app) as client:
             with connect() as db:
-                db.execute('INSERT OR IGNORE INTO users (id,email,name,password,verified) VALUES (?,?,?,?,1)',('ai-owner','ai@example.com','AI',hash_password('password123')))
-                db.execute('INSERT OR IGNORE INTO users (id,email,name,password,verified) VALUES (?,?,?,?,1)',('ai-other','other@example.com','Other',hash_password('password123')))
-                db.execute("INSERT OR IGNORE INTO papers (id,user_id,title,date) VALUES ('ai-paper','ai-owner','test','2026-12-15')")
+                db.execute('INSERT INTO users (id,email,name,password,verified) VALUES (%s,%s,%s,%s,1) ON CONFLICT DO NOTHING',('ai-owner','ai@example.com','AI',hash_password('password123')))
+                db.execute('INSERT INTO users (id,email,name,password,verified) VALUES (%s,%s,%s,%s,1) ON CONFLICT DO NOTHING',('ai-other','other@example.com','Other',hash_password('password123')))
+                db.execute("INSERT INTO papers (id,user_id,title,date) VALUES ('ai-paper','ai-owner','test','2026-12-15') ON CONFLICT DO NOTHING")
             app.dependency_overrides[current_user]=lambda:{'id':'ai-owner'}
             try:
                 with patch('app.routers.ai.generate',new_callable=AsyncMock,return_value='測試回答') as generate:

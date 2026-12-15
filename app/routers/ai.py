@@ -36,7 +36,7 @@ async def models(data:ModelRequest,user=Depends(current_user)):
 
 def saved(user_id):
     with connect() as db:
-        return db.execute('SELECT * FROM ai_settings WHERE user_id=?',(user_id,)).fetchone()
+        return db.execute('SELECT * FROM ai_settings WHERE user_id=%s',(user_id,)).fetchone()
 
 @router.get('/settings')
 def settings(user=Depends(current_user)):
@@ -55,13 +55,15 @@ async def save_settings(data:Settings,user=Depends(current_user)):
         raise HTTPException(400,'API 金鑰格式不正確')
     await generate(data.provider,data.model,key,'',test=True)
     with connect() as db:
-        db.execute('INSERT OR REPLACE INTO ai_settings VALUES (?,?,?,?)',(user['id'],data.provider,data.model,encrypt(key)))
+        db.execute('''INSERT INTO ai_settings (user_id,provider,model,encrypted_key) VALUES (%s,%s,%s,%s)
+            ON CONFLICT (user_id) DO UPDATE SET provider=EXCLUDED.provider,model=EXCLUDED.model,encrypted_key=EXCLUDED.encrypted_key''',
+            (user['id'],data.provider,data.model,encrypt(key)))
     return {'connected':True,'provider':data.provider,'model':data.model,'message':'連線成功，設定已儲存'}
 
 @router.delete('/settings')
 def remove(user=Depends(current_user)):
     with connect() as db:
-        db.execute('DELETE FROM ai_settings WHERE user_id=?',(user['id'],))
+        db.execute('DELETE FROM ai_settings WHERE user_id=%s',(user['id'],))
     return {'message':'已移除 AI 串接設定'}
 
 @router.post('/ask')

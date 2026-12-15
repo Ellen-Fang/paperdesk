@@ -12,7 +12,7 @@ from app.services.security import current_user
 router=APIRouter(prefix='/api/papers')
 
 def owned(db,paper_id,user_id):
-    row=db.execute('SELECT * FROM papers WHERE id=? AND user_id=?',(paper_id,user_id)).fetchone()
+    row=db.execute('SELECT * FROM papers WHERE id=%s AND user_id=%s',(paper_id,user_id)).fetchone()
     if not row:
         raise HTTPException(404,'找不到論文')
     return row
@@ -20,7 +20,7 @@ def owned(db,paper_id,user_id):
 @router.get('')
 def list_papers(user=Depends(current_user)):
     with connect() as db:
-        return [serialize(r) for r in db.execute('SELECT * FROM papers WHERE user_id=? ORDER BY rowid DESC',(user['id'],))]
+        return [serialize(r) for r in db.execute('SELECT * FROM papers WHERE user_id=%s ORDER BY created_order DESC',(user['id'],))]
 
 @router.post('',status_code=201)
 async def upload(request:Request,title:str='未命名論文',user=Depends(current_user)):
@@ -40,7 +40,7 @@ async def upload(request:Request,title:str='未命名論文',user=Depends(curren
     path.write_bytes(content)
     try:
         with connect() as db:
-            db.execute('INSERT INTO papers (id,user_id,title,date) VALUES (?,?,?,?)',(paper_id,user['id'],title.strip(),datetime.now(timezone.utc).date().isoformat()))
+            db.execute('INSERT INTO papers (id,user_id,title,date) VALUES (%s,%s,%s,%s)',(paper_id,user['id'],title.strip(),datetime.now(timezone.utc).date().isoformat()))
             return serialize(owned(db,paper_id,user['id']))
     except Exception:
         path.unlink(missing_ok=True)
@@ -59,5 +59,5 @@ def file(paper_id:str,user=Depends(current_user)):
 def update(paper_id:str,data:PaperUpdate,user=Depends(current_user)):
     with connect() as db:
         owned(db,paper_id,user['id'])
-        db.execute('UPDATE papers SET notes=?,notes_html=?,annotations=?,star=?,progress=?,last_opened=? WHERE id=? AND user_id=?',(data.notes,data.notes_html,json.dumps([a.model_dump() for a in data.annotations]),data.star,data.progress,data.lastOpened,paper_id,user['id']))
+        db.execute('UPDATE papers SET notes=%s,notes_html=%s,annotations=%s,star=%s,progress=%s,last_opened=%s WHERE id=%s AND user_id=%s',(data.notes,data.notes_html,json.dumps([a.model_dump() for a in data.annotations]),int(data.star),data.progress,data.lastOpened,paper_id,user['id']))
         return serialize(owned(db,paper_id,user['id']))

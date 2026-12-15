@@ -18,7 +18,7 @@ def digest(token):
 
 def current_user(request: Request):
     with connect() as db:
-        user = db.execute('SELECT users.id,users.email,users.name FROM users JOIN sessions ON users.id=sessions.user_id WHERE sessions.token=? AND expires>? AND users.verified=1', (digest(request.cookies.get('session', '')), int(time.time()))).fetchone()
+        user = db.execute('SELECT users.id,users.email,users.name FROM users JOIN sessions ON users.id=sessions.user_id WHERE sessions.token=%s AND expires>%s AND users.verified=1', (digest(request.cookies.get('session', '')), int(time.time()))).fetchone()
     if not user:
         raise HTTPException(401, '請先登入')
     return dict(user)
