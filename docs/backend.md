@@ -10,6 +10,8 @@ FastAPI 分層：routers 處理路由、schemas 驗證、db/migrations 定義資
 
 已支援電子郵件驗證：30 分鐘有效的一次性連結、60 秒重寄間隔、未驗證帳號禁止登入與使用資料 API。舊帳號預設未驗證。設定 SMTP_HOST、SMTP_PORT、SMTP_FROM、SMTP_USERNAME、SMTP_PASSWORD 及 PUBLIC_BASE_URL 環境變數後啟動；啟動時會自動載入專案根目錄 .env，既有環境變數優先。SMTP 使用 STARTTLS，不會將憑證或連結寫入紀錄。未設定寄件服務時註冊回傳暫時不可用。寄送失敗後可使用電子郵件地址重新寄送。
 
-尚未支援密碼重設、登入速率限制、分類管理與 Notion。對外部署前需補上帳號防濫用與備份；本機啟動預設只綁定 loopback。前端已使用 PDF.js 提供文字層註記、翻頁與閱讀進度保存。
+尚未支援密碼重設、登入速率限制、分類管理。對外部署前需補上帳號防濫用與備份；本機啟動預設只綁定 loopback。前端已使用 PDF.js 提供文字層註記、翻頁與閱讀進度保存。
 
 測試與舊資料搬移見 [資料庫文件](database.md)。本機啟動前需設定 DATABASE_URL 並啟動 PostgreSQL。
+
+Notion OAuth 與匯出程式已加入，平台設定與目前限制見 [Notion 文件](notion.md)。尚未完成真實 OAuth 授權驗收。

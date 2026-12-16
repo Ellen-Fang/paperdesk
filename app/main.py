@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from app.config import ROOT
 from app.db.session import initialize, connect, close_pool
 from starlette.concurrency import run_in_threadpool
-from app.routers import auth,papers,ai
+from app.routers import auth,papers,ai,notion
 
 @asynccontextmanager
 async def lifespan(app):
@@ -41,6 +41,7 @@ async def validation(request,error):
 app.include_router(auth.router)
 app.include_router(papers.router)
 app.include_router(ai.router)
+app.include_router(notion.router)
 
 @app.get('/api/health')
 def health():
