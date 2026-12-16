@@ -1,5 +1,20 @@
 # Caddy HTTPS 與反向代理
 
+## mitc 既有 Caddy
+
+mitc 的 `compose-caddy-1` 已連接 `compose_webnet`，Caddyfile 的 Paperdesk 上游為 `paperdesk-app:8092`。使用以下部署指令，將 app 同時加入專案內部網路和既有代理網路；資料庫只保留於內部網路。
+
+```bash
+git pull
+docker compose -f compose.yaml -f compose.server.yaml up -d --build app
+docker exec compose-caddy-1 wget -qO- http://paperdesk-app:8092/api/health
+curl -f https://paperdesk.duckdns.org/api/health
+```
+
+既有 Caddyfile 不需修改。後續更新需繼續使用這兩個 Compose 檔案，確保 app 重建後仍加入 `compose_webnet`。此模式不使用 `compose.caddy.yaml`，避免和既有 Caddy 搶占連接埠。
+
+若需先恢復現有容器連線，可執行 `docker network connect --alias paperdesk-app compose_webnet paperdesk-app-1`；若已連接則不必重複。此命令只影響現有容器，仍需套用上述 Compose 設定以持久保存。
+
 先完成 [Docker 部署](docker.md)。`compose.caddy.yaml` 在同一個 Compose 網路加入 Caddy，將公開 HTTPS 流量轉送至 `app:8092`；前端與 API 共用網域。PostgreSQL 僅供內部 app 連線，不經過 Caddy，也不發布公開連接埠。
 
 ## 網域與連接埠

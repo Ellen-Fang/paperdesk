@@ -1,0 +1,14 @@
+# Connect the app to the existing Caddy network; keep PostgreSQL private.
+# Start with: docker compose -f compose.yaml -f compose.server.yaml up -d --build app
+services:
+  app:
+    networks:
+      default:
+      existing_proxy:
+        aliases:
+          - paperdesk-app
+
+networks:
+  existing_proxy:
+    external: true
+    name: compose_webnet
