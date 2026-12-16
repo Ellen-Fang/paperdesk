@@ -32,6 +32,9 @@ async def protections(request:Request,call_next):
     response.headers['Referrer-Policy']='same-origin'
     if request.url.path.startswith('/api/'):
         response.headers['Cache-Control']='no-store'
+    elif request.url.path.startswith('/frontend/'):
+        # Revalidate the HTML and its modules/styles together after deployments.
+        response.headers['Cache-Control']='no-cache'
     return response
 
 @app.exception_handler(RequestValidationError)
