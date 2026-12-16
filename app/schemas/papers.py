@@ -31,3 +31,10 @@ class PaperUpdate(BaseModel):
     star: bool = False
     progress: int = Field(default=0, ge=0, le=100)
     lastOpened: int = Field(default=0, ge=0)
+
+
+class FolderInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+class PaperFolderInput(BaseModel):
+    folder_id: str | None = Field(default=None, max_length=100)

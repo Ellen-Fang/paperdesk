@@ -29,7 +29,18 @@ class AISettings(PostgresTestCase):
                         self.assertEqual(client.post('/api/ai/models',json={'provider':'gemini'}).status_code,400)
                     self.assertEqual(client.put('/api/ai/settings',json={'provider':'openai','model':'test-model'}).status_code,200)
                     self.assertEqual(client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'解釋','context':'原文'}).json()['answer'],'測試回答')
+                    self.assertEqual(client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'深入解釋','scope':'selection'}).status_code,400)
+                    self.assertEqual(client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'總結','scope':'paper'}).status_code,400)
+                    with patch('app.routers.ai.answer_paper',new_callable=AsyncMock,return_value=('全文摘要',2)) as whole:
+                        response=client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'總結','scope':'paper','paper_context':'[第 1 頁]原文 [第 2 頁]結論'})
+                        self.assertEqual(response.status_code,200)
+                        self.assertEqual(response.json()['parts'],2)
+                        self.assertEqual(response.json()['scope'],'paper')
+                        self.assertEqual(whole.call_args.args[4],'[第 1 頁]原文 [第 2 頁]結論')
                     app.dependency_overrides[current_user]=lambda:{'id':'ai-other'}
+                    with patch('app.routers.ai.answer_paper',new_callable=AsyncMock) as whole:
+                        self.assertEqual(client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'總結','scope':'paper','paper_context':'他人的全文'}).status_code,404)
+                        whole.assert_not_called()
                     self.assertFalse(client.get('/api/ai/settings').json()['connected'])
                     self.assertEqual(client.post('/api/ai/ask',json={'paper_id':'ai-paper','question':'解釋'}).status_code,404)
                     client.delete('/api/ai/settings')

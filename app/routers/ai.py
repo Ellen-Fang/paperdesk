@@ -3,7 +3,7 @@ from pydantic import BaseModel,Field,SecretStr
 from fastapi import APIRouter,Depends,HTTPException
 from app.db.session import connect
 from app.services.security import current_user
-from app.services.ai import generate,encrypt,decrypt,list_models
+from app.services.ai import generate,encrypt,decrypt,list_models,answer_paper
 from app.routers.papers import owned
 
 router=APIRouter(prefix='/api/ai')
@@ -17,6 +17,8 @@ class Question(BaseModel):
     paper_id:str=Field(min_length=1,max_length=100)
     question:str=Field(min_length=1,max_length=4000)
     context:str=Field(default='',max_length=20000)
+    scope:Literal['selection','paper']='selection'
+    paper_context:str=Field(default='',max_length=240000)
 
 class ModelRequest(BaseModel):
     provider:Literal['openai','gemini','anthropic']
@@ -73,5 +75,14 @@ async def ask(data:Question,user=Depends(current_user)):
     row=saved(user['id'])
     if not row:
         raise HTTPException(400,'請先在串接設定連接 AI 模型')
-    answer=await generate(row['provider'],row['model'],decrypt(row['encrypted_key']),data.question,data.context)
-    return {'answer':answer,'provider':row['provider'],'model':row['model']}
+    key=decrypt(row['encrypted_key'])
+    if data.scope=='paper':
+        if not data.paper_context.strip():
+            raise HTTPException(400,'尚未取得論文文字；掃描圖片需先進行 OCR')
+        answer,parts=await answer_paper(row['provider'],row['model'],key,data.question,data.paper_context)
+    else:
+        if not data.context.strip():
+            raise HTTPException(400,'請先選取要深入提問的原文')
+        answer=await generate(row['provider'],row['model'],key,data.question,data.context)
+        parts=1
+    return {'answer':answer,'provider':row['provider'],'model':row['model'],'scope':data.scope,'parts':parts}

@@ -25,7 +25,9 @@ class PostgresBehavior(PostgresTestCase):
             list(executor.map(lambda _: initialize(), range(4)))
         with connect() as db:
             self.assertIsNone(db.execute("SELECT id FROM users WHERE id='rollback'").fetchone())
-            self.assertEqual(db.execute('SELECT count(*) AS count FROM schema_migrations').fetchone()['count'], 1)
+            expected = sorted(path.name for path in (Path(__file__).resolve().parents[1] / 'db' / 'migrations').glob('*.sql'))
+            applied = [row['version'] for row in db.execute('SELECT version FROM schema_migrations ORDER BY version')]
+            self.assertEqual(applied, expected)
 
     def test_verification_token_can_only_be_consumed_once_concurrently(self):
         from app.services.security import digest

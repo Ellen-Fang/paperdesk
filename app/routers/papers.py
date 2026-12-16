@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from app.config import STORAGE, MAX_PDF
 from app.crud.papers import serialize
 from app.db.session import connect
-from app.schemas.papers import PaperUpdate
+from app.schemas.papers import PaperUpdate, FolderInput, PaperFolderInput
 from app.services.security import current_user
 
 router=APIRouter(prefix='/api/papers')
@@ -60,4 +60,64 @@ def update(paper_id:str,data:PaperUpdate,user=Depends(current_user)):
     with connect() as db:
         owned(db,paper_id,user['id'])
         db.execute('UPDATE papers SET notes=%s,notes_html=%s,annotations=%s,star=%s,progress=%s,last_opened=%s WHERE id=%s AND user_id=%s',(data.notes,data.notes_html,json.dumps([a.model_dump() for a in data.annotations]),int(data.star),data.progress,data.lastOpened,paper_id,user['id']))
+        return serialize(owned(db,paper_id,user['id']))
+
+
+@router.get('/folders')
+def list_folders(user=Depends(current_user)):
+    with connect() as db:
+        return [dict(r) for r in db.execute('SELECT id,name FROM project_folders WHERE user_id=%s ORDER BY name,id', (user['id'],))]
+
+
+def folder_name(data):
+    name=data.name.strip()
+    if not name:
+        raise HTTPException(400,'請輸入專案名稱')
+    return name
+
+
+@router.post('/folders',status_code=201)
+def create_folder(data:FolderInput,user=Depends(current_user)):
+    name=folder_name(data)
+    with connect() as db:
+        row=db.execute('INSERT INTO project_folders (id,user_id,name) VALUES (%s,%s,%s) ON CONFLICT (user_id,name) DO NOTHING RETURNING id,name', (secrets.token_hex(16),user['id'],name)).fetchone()
+        if not row:
+            raise HTTPException(409,'已有同名專案資料夾')
+        return dict(row)
+
+
+@router.put('/folders/{folder_id}')
+def rename_folder(folder_id:str,data:FolderInput,user=Depends(current_user)):
+    from psycopg.errors import UniqueViolation
+    name=folder_name(data)
+    try:
+        with connect() as db:
+            row=db.execute('UPDATE project_folders SET name=%s WHERE id=%s AND user_id=%s RETURNING id,name',(name,folder_id,user['id'])).fetchone()
+            if not row:
+                raise HTTPException(404,'找不到專案資料夾')
+            return dict(row)
+    except UniqueViolation:
+        raise HTTPException(409,'已有同名專案資料夾')
+
+
+@router.delete('/folders/{folder_id}')
+def delete_folder(folder_id:str,user=Depends(current_user)):
+    with connect() as db:
+        row=db.execute('SELECT id FROM project_folders WHERE id=%s AND user_id=%s FOR UPDATE',(folder_id,user['id'])).fetchone()
+        if not row:
+            raise HTTPException(404,'找不到專案資料夾')
+        db.execute('UPDATE papers SET folder_id=NULL WHERE folder_id=%s AND user_id=%s',(folder_id,user['id']))
+        db.execute('DELETE FROM project_folders WHERE id=%s AND user_id=%s',(folder_id,user['id']))
+        return {'message':'已刪除資料夾，論文已移至未分類'}
+
+
+@router.patch('/{paper_id}/folder')
+def move_paper(paper_id:str,data:PaperFolderInput,user=Depends(current_user)):
+    with connect() as db:
+        owned(db,paper_id,user['id'])
+        if data.folder_id is not None:
+            folder=db.execute('SELECT id FROM project_folders WHERE id=%s AND user_id=%s FOR KEY SHARE',(data.folder_id,user['id'])).fetchone()
+            if not folder:
+                raise HTTPException(404,'找不到專案資料夾')
+        db.execute('UPDATE papers SET folder_id=%s WHERE id=%s AND user_id=%s',(data.folder_id,paper_id,user['id']))
         return serialize(owned(db,paper_id,user['id']))
