@@ -5,8 +5,8 @@
 mitc 的 `compose-caddy-1` 已連接 `compose_webnet`，Caddyfile 的 Paperdesk 上游為 `paperdesk-app:8092`。使用以下部署指令，將 app 同時加入專案內部網路和既有代理網路；資料庫只保留於內部網路。
 
 ```bash
-git pull
-docker compose -f compose.yaml -f compose.server.yaml up -d --build app
+git pull --ff-only
+docker compose -f compose.yaml -f compose.server.yaml up -d --build --wait app
 docker exec compose-caddy-1 wget -qO- http://paperdesk-app:8092/api/health
 curl -f https://paperdesk.duckdns.org/api/health
 ```

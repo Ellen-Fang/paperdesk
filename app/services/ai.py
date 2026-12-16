@@ -97,8 +97,36 @@ async def generate(provider,model,key,question,context='',test=False,scope='sele
         async with httpx.AsyncClient(timeout=45,follow_redirects=False,trust_env=False) as client:
             response=await client.post(url,headers=headers,json=body)
         if response.status_code>=400:
-            messages={401:'API 金鑰無效，請重新確認',403:'此金鑰沒有模型存取權限',404:'找不到模型，請確認模型 ID',429:'API 額度不足或請求過於頻繁，請確認供應商帳戶',400:'模型不接受此請求，請確認模型 ID 與支援的功能'}
-            raise HTTPException(502,messages.get(response.status_code,'模型服務暫時無法使用，請稍後再試'))
+            messages={
+                400:'模型不接受此請求，請確認模型支援的輸入長度與功能',
+                401:'API 金鑰無效或已撤銷，請重新設定金鑰',
+                402:'供應商要求付款或可用餘額不足，請檢查 API 帳戶',
+                403:'此金鑰沒有模型存取權限，請檢查供應商專案與模型權限',
+                404:'找不到模型，請重新載入模型清單並選擇可用模型',
+                408:'供應商處理逾時，請稍後重試',
+                413:'送出的內容超過供應商上限，請縮小選取範圍或更換模型',
+                429:'API 額度不足或請求過於頻繁，請檢查帳戶額度並稍後重試',
+                500:'供應商模型服務發生內部錯誤，請稍後重試或更換模型',
+                502:'供應商上游服務異常，請稍後重試',
+                503:'供應商模型服務暫時無法使用，請稍後重試',
+                504:'供應商處理逾時，請稍後重試',
+            }
+            message=messages.get(response.status_code,'供應商拒絕或無法完成這次模型請求，請稍後重試或更換模型')
+            # Only map known error codes. Never echo a provider's arbitrary body,
+            # which can contain credentials or document contents.
+            try:
+                error=response.json().get('error',{})
+                code=error.get('code','') if isinstance(error,dict) else ''
+            except (ValueError,AttributeError):
+                code=''
+            if code=='insufficient_quota':
+                message='API 額度不足，請檢查供應商 API 帳戶的付款與用量設定'
+            elif code=='unsupported_country_region_territory':
+                message='供應商不支援目前伺服器所在的國家或地區'
+            elif code=='context_length_exceeded':
+                message='內容超過這個模型的單次輸入上限，請縮小選取範圍或更換模型'
+            name={'openai':'OpenAI','gemini':'Google Gemini','anthropic':'Anthropic'}[provider]
+            raise HTTPException(502,f'{name}：{message}（供應商狀態碼：{response.status_code}）')
         data=response.json()
         if test:
             return '連線成功'
