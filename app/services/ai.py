@@ -37,7 +37,20 @@ async def list_models(provider,key):
             for _ in range(10):
                 response=await client.get(urls[provider],headers=headers,params=params)
                 if response.status_code>=400:
-                    raise HTTPException(502,'無法讀取模型清單，請確認 API 金鑰與帳戶權限')
+                    code=''
+                    try:
+                        error=response.json().get('error',{})
+                        if isinstance(error,dict):
+                            code=error.get('code','')
+                    except (ValueError,AttributeError):
+                        pass
+                    messages={401:'API 金鑰無效或已撤銷，請從供應商開發者平台重新建立金鑰',403:'此金鑰無法讀取模型清單，請檢查金鑰的 Models／模型讀取權限及專案存取權限',429:'供應商限制請求頻率或 API 額度，請稍後再試並檢查帳戶額度'}
+                    message=messages.get(response.status_code,'供應商暫時無法提供模型清單，請稍後再試')
+                    if code=='unsupported_country_region_territory':
+                        message='供應商不支援目前伺服器所在的國家或地區'
+                    if code=='insufficient_quota':
+                        message='API 額度不足，請至供應商開發者平台檢查付款與用量設定'
+                    raise HTTPException(502,f'{message}（供應商狀態碼：{response.status_code}）')
                 data=response.json()
                 for item in data.get('models' if provider=='gemini' else 'data',[]):
                     identifier=item.get('name','').removeprefix('models/') if provider=='gemini' else item.get('id','')
